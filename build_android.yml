@@ -1,0 +1,79 @@
+name: Build Android
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Unpack the app files (only when mimi_app.zip was uploaded)
+        run: |
+          if [ -f mimi_app.zip ]; then
+            unzip -o mimi_app.zip
+            rm mimi_app.zip
+            git config user.name "github-actions"
+            git config user.email "actions@github.com"
+            git add -A
+            git commit -m "Add the app files from mimi_app.zip" || true
+            git push || true
+          else
+            echo "No mimi_app.zip found, using the files already in the repository"
+          fi
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Create the Android project files
+        run: |
+          flutter create --platforms=android --org ap.appstudio --project-name mimicalculator --no-pub /tmp/gen
+          rm -rf android
+          cp -r /tmp/gen/android ./android
+
+      - name: Apply app settings to Android files
+        run: python3 patch_android.py
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Create launcher icons
+        run: |
+          if [ -f icon.png ]; then
+            dart run flutter_launcher_icons
+          else
+            echo "icon.png not found, the default Flutter icon will be used"
+          fi
+
+      - name: Check the code
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Build APK
+        run: flutter build apk --release
+
+      - name: Build AAB
+        run: flutter build appbundle --release
+
+      - name: Save the build files
+        uses: actions/upload-artifact@v4
+        with:
+          name: mimi-calculator-release
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/bundle/release/app-release.aab
